@@ -10,7 +10,6 @@ Features:
 import streamlit as st
 import cv2
 import numpy as np
-import time
 import os
 import tempfile
 import math
@@ -40,12 +39,9 @@ except Exception as e:
 # =========================
 # Simple Centroid Tracker
 # =========================
-def match_detections_to_tracks(detections, tracks, max_dist=50.0):
-    if tracks:
-        next_id_start = max(tracks.keys()) + 1
-    else:
-        next_id_start = 1
-
+def match_detections_to_tracks(detections, tracks, next_id_start, max_dist=50.0):
+    # next_id_start is the global ID counter carried across frames, so an ID
+    # that has been used once is never assigned to a different person later.
     new_tracks = {}
     id_assignments = []
     used_ids = set()
@@ -95,7 +91,7 @@ def process_frame(frame, model, tracks, last_y, next_id_global, entered_total, e
                 cy = int((y1 + y2) / 2)
                 detections.append((cx, cy))
 
-    tracks, assigned_ids, next_id_global = match_detections_to_tracks(detections, tracks, max_dist=50.0)
+    tracks, assigned_ids, next_id_global = match_detections_to_tracks(detections, tracks, next_id_global, max_dist=50.0)
     visible_now = len(tracks)
 
     for (cx, cy), tid in zip(detections, assigned_ids):
@@ -150,50 +146,64 @@ uploaded_file = st.file_uploader("📂 Upload a video to analyze", type=["mp4", 
 if uploaded_file is not None:
     st.video(uploaded_file)
     if st.button("▶ Start Processing", type="primary"):
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmpfile:
-            tmpfile.write(uploaded_file.read())
-            tmp_video_path = tmpfile.name
-
-        cap = cv2.VideoCapture(tmp_video_path)
-        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        progress_bar = st.progress(0)
-
-        tracks = {}
-        last_y = {}
-        next_id_global = 1
-        entered_total = 0
-        exited_total = 0
-        frame_idx = 0
-
-        while True:
-            ret, frame = cap.read()
-            if not ret:
-                break
-            frame_idx += 1
-
-            frame_out, visible_now, entered_total, exited_total, tracks, last_y, next_id_global, alert_triggered = \
-                process_frame(frame, model, tracks, last_y, next_id_global, entered_total, exited_total, threshold)
-
-            rgb = cv2.cvtColor(frame_out, cv2.COLOR_BGR2RGB)
-            video_placeholder.image(rgb, use_container_width=True)
-            visible_ph.metric("Currently Visible", visible_now)
-            entered_ph.metric("Total Entered", entered_total)
-            exited_ph.metric("Total Exited", exited_total)
-
-            if alert_triggered:
-                alert_ph.error(f"🚨 ALERT! Visible Count ({visible_now}) exceeded Threshold ({threshold})!")
-            else:
-                alert_ph.empty()
-
-            if total_frames > 0:
-                progress_bar.progress(min(frame_idx / total_frames, 1.0))
-
-        cap.release()
+        tmp_video_path = None
+        cap = None
         try:
-            os.unlink(tmp_video_path)
-        except:
-            pass
-        st.success("✅ Video processing complete!")
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmpfile:
+                tmp_video_path = tmpfile.name
+                tmpfile.write(uploaded_file.read())
+
+            cap = cv2.VideoCapture(tmp_video_path)
+            if not cap.isOpened():
+                st.error("❌ Could not open the uploaded video. The file may be corrupted or use a codec "
+                         "that OpenCV cannot decode. Try re-encoding it as H.264 MP4.")
+            else:
+                total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+                progress_bar = st.progress(0)
+
+                tracks = {}
+                last_y = {}
+                next_id_global = 1
+                entered_total = 0
+                exited_total = 0
+                frame_idx = 0
+
+                while True:
+                    ret, frame = cap.read()
+                    if not ret:
+                        break
+                    frame_idx += 1
+
+                    frame_out, visible_now, entered_total, exited_total, tracks, last_y, next_id_global, alert_triggered = \
+                        process_frame(frame, model, tracks, last_y, next_id_global, entered_total, exited_total, threshold)
+
+                    rgb = cv2.cvtColor(frame_out, cv2.COLOR_BGR2RGB)
+                    video_placeholder.image(rgb, use_container_width=True)
+                    visible_ph.metric("Currently Visible", visible_now)
+                    entered_ph.metric("Total Entered", entered_total)
+                    exited_ph.metric("Total Exited", exited_total)
+
+                    if alert_triggered:
+                        alert_ph.error(f"🚨 ALERT! Visible Count ({visible_now}) reached or exceeded Threshold ({threshold})!")
+                    else:
+                        alert_ph.empty()
+
+                    if total_frames > 0:
+                        progress_bar.progress(min(frame_idx / total_frames, 1.0))
+
+                if frame_idx == 0:
+                    st.warning("⚠️ No frames could be read from the uploaded video.")
+                else:
+                    st.success("✅ Video processing complete!")
+        finally:
+            # Runs on normal completion, on errors, and when Streamlit interrupts the script.
+            if cap is not None:
+                cap.release()
+            if tmp_video_path is not None:
+                try:
+                    os.unlink(tmp_video_path)
+                except OSError:
+                    pass
 else:
     st.info("👆 Upload a video file above to get started.")
     st.markdown("""

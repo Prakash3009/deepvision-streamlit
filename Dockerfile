@@ -14,10 +14,11 @@ RUN apt-get update && apt-get install -y \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app_cloud.py .
+COPY app.py .
 COPY yolov8n.pt .
 COPY alert_sound.mp3 .
+COPY .streamlit ./.streamlit
 
 EXPOSE 8501
 
-CMD ["streamlit", "run", "app_cloud.py", "--server.port=8501", "--server.address=0.0.0.0"]
+CMD ["streamlit", "run", "app.py", "--server.port=8501", "--server.address=0.0.0.0"]
